@@ -211,3 +211,14 @@ def disentangle_algorithm(sequence_entangled):
     labels = disentangle(a)
     order = np.lexsort((a, labels))
     return a[order], labels[order], labels
+
+
+if __name__ == "__main__":
+    # Imported here to avoid a circular import: main.py imports this module.
+    from generator import generate_sample
+    from main import check_disentanglement
+
+    np.random.seed(7)
+    x, y = generate_sample(offset_config=(0, 100), noise_level_config=(0, 1.0))
+    _, _, p = disentangle_algorithm(x)  # labels in the original order of x
+    print("success:", check_disentanglement(y, p))
