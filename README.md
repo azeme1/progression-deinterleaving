@@ -32,7 +32,7 @@ human_v2 is a generalization of human_v1. v1 checks `a[k] ≈ i * a[j]`, so it a
 hybrid_kmeans_v2 does not use human_v2. It is k-means where each cluster is a line instead of a point.
 
 1. A series of length n is the line `x = B + i * A` over its rank positions `i = 0..n-1` (sorted values, no gaps). Its cost is the SSE of the least-squares fit; the cost of a split is the sum over series.
-2. For a fixed K, a split is improved by local search: move one value to another series, or swap two values between series, while the cost falls. The best of `RESTARTS = 16` searches is kept.
+2. For a fixed K, a split is improved by local search. First batch moves (best improvement): every value's best single move is scored against the current split and the `BATCH_M = 4` best are applied at once; if that does not lower the cost (moves interact through the ranks), the batch is halved, down to one move. Then single moves (one value to another series) and swaps (two values between series) while the cost falls. The best of `RESTARTS = 16` searches is kept.
 3. Smart initialization: `RESTARTS * INIT_SAMPLES` (16 × 16) random splits with any cluster sizes are sampled (positions follow as ranks) and scored by the cost; local search starts only from the `RESTARTS` cheapest. Same accuracy as plain random starts, about 25 % faster on average and with shorter worst cases.
 4. K starts at 1 and grows while K + 1 cuts the cost by at least half (`MIN_GAIN`). It stops early once the residual RMS is below `NOISE_RMS = 0.5`, which is set from the generator's noise level.
 5. Every series needs at least 3 values (`MIN_LEN`), since a line through 2 points always fits exactly.
@@ -47,6 +47,20 @@ python main.py --noise 0 --budget 300      # noise uniform in [0, noise), defaul
 pytest -q
 ```
 
+## Benchmark data
+
+Every sample comes from `generate_sample` in `generator.py`, seeded with `np.random.seed(seed)` for `seed = 0..49` (`--seeds`). Series k is `offset_k + n * step_k + noise`, `n = 1..size`; the values of all series are mixed and sorted.
+
+| parameter | argument | default | drawn |
+|---|---|---|---|
+| number of series K | `sequence_count_config` | `(1, 3)` | integer, uniform in [1, 3] |
+| series length | `sequence_size_config` | `(4, 20)` | integer, uniform in [4, 20], one length for all series of a sample |
+| step | `sequence_step_config` | `(10, 100)` | float, uniform in [10, 100), per series |
+| noise | `noise_level_config` | `(0, 1.0)` | float, uniform in [0, a) per value; `a` = `--noise`, default 1 |
+| offset | `offset_config` | `None` | mode `no_offset`: 0 (series starts at its step); mode `offset`: `(0, 100)`, uniform per series |
+
+So a sample has 4–60 values. The "different lengths" table below draws one length per series (`np.random.randint(4, 21, size=K)`); the "longer sequences" table uses `sequence_size_config = (20, 40)` and `(40, 60)` with the offset mode.
+
 ## Results (50 seeds, `--budget 300`)
 
 Noise is uniform in [0, 1) per value (`python main.py`); `--noise 0` turns it off. Best value per column in bold.
@@ -59,11 +73,11 @@ Noise is uniform in [0, 1) per value (`python main.py`); `--noise 0` turns it of
 | agent_v3 | 64% | 54% | 68% | 64% | 2100–2250 |
 | agent_v4 | 82% | 78% | 94% | 94% | 4 |
 | hybrid_kmeans | **94%** | 78% | **100%** | **96%** | 10–11 |
-| hybrid_kmeans_v2 | **94%** | **88%** | 98% | 94% | 180–210 |
+| hybrid_kmeans_v2 | **94%** | **88%** | 98% | **96%** | 165–210 |
 
 Success = exact one-to-one label match. The generator gives all series in a sample the same length (4–20), but no algorithm uses that.
 agent_v3 takes about 2 s per sample, so the default 5 s budget stops it after a few seeds.
-hybrid_kmeans_v2 averages about 0.2 s but its worst samples take 1.5–2.2 s, so the default 5 s budget also cuts it short.
+hybrid_kmeans_v2 averages about 0.2 s but its worst samples take 1.2–2 s, so the default 5 s budget also cuts it short.
 human_v2 failures without noise come mostly from near-integer step ratios (harmonics).
 
 ## Degradation with noise (`python main.py --noise a --budget 300`, 50 seeds)
@@ -78,9 +92,9 @@ Noise is uniform in [0, a) per value, its standard deviation is sigma = a / sqrt
 | agent_v3 | 68% / 64% | 64% / 58% | 64% / 54% | 58% / 56% | 22% / 24% |
 | agent_v4 | 94% / 94% | 92% / 82% | 82% / 78% | 56% / 50% | 10% / 10% |
 | hybrid_kmeans | **100%** / **96%** | **98%** / **92%** | **94%** / 78% | 80% / 54% | 60% / 46% |
-| hybrid_kmeans_v2 | 98% / 94% | 96% / **92%** | **94%** / **88%** | 80% / **78%** | **74%** / **66%** |
+| hybrid_kmeans_v2 | 98% / **96%** | 96% / **92%** | **94%** / **88%** | **82%** / **78%** | **74%** / **66%** |
 
-hybrid_kmeans_v2 is best or tied with offset from a = 0.5 up and degrades slowest (74% / 66% at a = 4), but it is about 20× slower than hybrid_kmeans (0.2–0.75 s mean, up to 4.6 s per sample at a ≥ 2). Without noise it loses 2–4 points to the best. Without offset, hybrid_kmeans is best or tied up to a = 1 and stays fast. agent_v2 collapses at a = 4 and slows to about 1.2 s per sample.
+hybrid_kmeans_v2 is best or tied with offset at every noise level and degrades slowest (74% / 66% at a = 4), but it is about 20× slower than hybrid_kmeans (0.17–0.76 s mean, up to 5 s per sample at a ≥ 2). Without noise and without offset it is 2 points below the best (98% vs 100%). Without offset, hybrid_kmeans is best or tied up to a = 1 and stays fast. agent_v2 collapses at a = 4 and slows to about 1.2 s per sample.
 
 ## Equal vs different series lengths (noise a = 1, 50 seeds)
 
@@ -93,4 +107,18 @@ hybrid_kmeans_v2 is best or tied with offset from a = 0.5 up and degrades slowes
 | agent_v3 | 64% / 54% | 54% / 54% |
 | agent_v4 | 82% / 78% | 86% / 82% |
 | hybrid_kmeans | **94%** / 78% | 86% / 82% |
-| hybrid_kmeans_v2 | **94%** / **88%** | 90% / 88% |
+| hybrid_kmeans_v2 | **94%** / **88%** | 90% / 86% |
+
+## Batch moves on longer sequences (hybrid_kmeans_v2, noise a = 1, offset)
+
+Batch size M of the best-improvement phase (before single moves and swaps); "none" = single moves and swaps only. Generator with longer series (`sequence_size_config`), 30 / 20 / 10 seeds. Cells: success, mean / max seconds per sample.
+
+| M | length 4–20 | length 20–40 | length 40–60 |
+|---|---|---|---|
+| none | 25/30, 0.23 / 2.2 s | 14/20, 2.84 / 16.8 s | 9/10, 7.09 / 27.8 s |
+| 1 | 25/30, 0.18 / 1.1 s | 14/20, 1.64 / 6.2 s | 9/10, 7.14 / 21.4 s |
+| **4 (default)** | 25/30, 0.19 / 1.0 s | 15/20, 1.72 / 7.5 s | 9/10, 6.50 / 16.7 s |
+| 16 | 24/30, 0.20 / 1.4 s | 14/20, 2.21 / 16.2 s | 9/10, 8.12 / 46.8 s |
+| N / 4 | 22/30, 0.38 / 3.4 s | 14/20, 1.91 / 12.3 s | 8/10, 7.74 / 34.4 s |
+
+Batches of a few moves converge faster and cut the worst cases; large batches move many ranks at once, fail and get halved repeatedly, so they are slower. For 40–60 values the O(N²) swap pass dominates the time.

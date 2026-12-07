@@ -4,8 +4,10 @@ Each series is a line x = B_k + n * A_k, where n = 0..len-1 is the rank of the
 value inside its series (no gaps). The cost of a series is the SSE of that line
 fit; the cost of a split is the sum over series.
 
-For a fixed K, labels are improved by local search (move one value to another
-series, or swap two values between series) until no move lowers the cost.
+For a fixed K, labels are improved by local search. First a best-improvement
+phase: every value's best single move is scored and the BATCH_M best are applied
+at once (halved if they interact badly). Then single moves (one value to another
+series) and swaps (two values between series) until no change lowers the cost.
 Smart initialization: RESTARTS * INIT_SAMPLES random splits are sampled and
 scored by the cost; local search runs from the RESTARTS cheapest, best kept.
 
@@ -18,6 +20,7 @@ import numpy as np
 MIN_LEN = 3      # a line through 2 points is always exact, so require 3
 RESTARTS = 16
 INIT_SAMPLES = 16
+BATCH_M = 4      # moves applied at once in the best-improvement phase
 MIN_GAIN = 0.5   # K + 1 must cut the cost by at least this fraction
 NOISE_RMS = 0.5  # per-value residual RMS that counts as "fits"; generator noise is U[0, 1), RMS ~0.29
 
@@ -41,10 +44,46 @@ def fits(cost, n):
     return cost <= NOISE_RMS ** 2 * n
 
 
+def batch_moves(x, labels, K, costs, m=BATCH_M):
+    """Best-improvement phase: score every value's best single move against the current split,
+    apply the m best improving moves at once; if the total cost does not fall (moves interact
+    through the ranks), halve m (m = 1 always improves). Repeat until no single move helps.
+    Returns (labels, per-series costs)."""
+    idx = np.arange(len(x))
+    while np.isfinite(costs).all():                       # with a series shorter than MIN_LEN the total is inf:
+        members = [x[labels == k] for k in range(K)]      # leave it to the single-move phase
+        best = {}                                         # value index -> (cost change, target series)
+        for i in idx:
+            a = labels[i]
+            ca = cluster_cost(x[(labels == a) & (idx != i)])
+            for b in range(K):
+                if b != a:
+                    d = ca + cluster_cost(np.append(members[b], x[i])) - costs[a] - costs[b]
+                    if d < -1e-9 and (i not in best or d < best[i][0]):
+                        best[i] = (d, b)
+        if not best:
+            return labels, costs
+        order = sorted(best, key=lambda i: best[i][0])
+        k = min(m, len(order))
+        while True:
+            trial = labels.copy()
+            for i in order[:k]:
+                trial[i] = best[i][1]
+            trial_costs = np.array([cluster_cost(x[trial == j]) for j in range(K)])
+            if trial_costs.sum() < costs.sum() - 1e-9:
+                labels, costs = trial, trial_costs
+                break
+            k //= 2
+            if k == 0:                                    # safety: should not happen with finite costs
+                return labels, costs
+    return labels, costs
+
+
 def local_search(x, labels, K, rng):
-    """Move / swap values between series until the cost stops falling. Returns (labels, cost)."""
+    """Batch moves first, then single moves / swaps until the cost stops falling. Returns (labels, cost)."""
     labels = labels.copy()
     costs = np.array([cluster_cost(x[labels == k]) for k in range(K)])
+    labels, costs = batch_moves(x, labels, K, costs)
     improved = True
     while improved:
         improved = False
