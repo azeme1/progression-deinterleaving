@@ -5,8 +5,9 @@ value inside its series (no gaps). The cost of a series is the SSE of that line
 fit; the cost of a split is the sum over series.
 
 For a fixed K, labels are improved by local search (move one value to another
-series, or swap two values between series) until no move lowers the cost. Best
-of RESTARTS random balanced starts.
+series, or swap two values between series) until no move lowers the cost.
+Smart initialization: RESTARTS * INIT_SAMPLES random splits are sampled and
+scored by the cost; local search runs from the RESTARTS cheapest, best kept.
 
 K starts at 1 (one line for all values) and grows while the cost keeps falling
 by at least MIN_GAIN; it stops early when the fit is already within the noise.
@@ -16,6 +17,7 @@ import numpy as np
 
 MIN_LEN = 3      # a line through 2 points is always exact, so require 3
 RESTARTS = 16
+INIT_SAMPLES = 16
 MIN_GAIN = 0.5   # K + 1 must cut the cost by at least this fraction
 NOISE_RMS = 0.5  # per-value residual RMS that counts as "fits"; generator noise is U[0, 1), RMS ~0.29
 
@@ -72,11 +74,22 @@ def local_search(x, labels, K, rng):
     return labels, costs.sum()
 
 
+def total_cost(x, labels, K):
+    return sum(cluster_cost(x[labels == k]) for k in range(K))
+
+
+def initial_labels(x, K, rng, restarts=RESTARTS, samples=INIT_SAMPLES):
+    """Smart initialization: sample restarts * samples random splits (any cluster sizes; positions
+    follow as ranks), score each with the cost function, keep the `restarts` cheapest."""
+    starts = rng.integers(K, size=(restarts * samples, len(x)))
+    costs = np.array([total_cost(x, s, K) for s in starts])   # inf if a cluster has < MIN_LEN values
+    return starts[np.argsort(costs)[:restarts]]
+
+
 def fit_k(x, K, rng, restarts=RESTARTS):
-    """Best of `restarts` local searches from random balanced starts."""
+    """Best of `restarts` local searches, started from the cheapest sampled splits."""
     best_labels, best_cost = None, np.inf
-    for _ in range(restarts):
-        start = rng.permutation(np.arange(len(x)) % K)
+    for start in initial_labels(x, K, rng, restarts):
         labels, cost = local_search(x, start, K, rng)
         if cost < best_cost:
             best_labels, best_cost = labels, cost
