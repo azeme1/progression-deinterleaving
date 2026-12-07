@@ -218,7 +218,7 @@ if __name__ == "__main__":
     from generator import generate_sample
     from main import check_disentanglement
 
-    np.random.seed(7)
+    np.random.seed(777)
     x, y = generate_sample(offset_config=(0, 100), noise_level_config=(0, 1.0))
     _, _, p = disentangle_algorithm(x)  # labels in the original order of x
     print("success:", check_disentanglement(y, p))

@@ -1,6 +1,5 @@
 import numpy as np
 
-
 def generate_sample(sequence_count_config=(1, 3), sequence_size_config=(4, 20), noise_level_config=(0, 1.),
                     sequence_step_config=(10, 100), offset_config=None, return_params=False):
     """Sorted mix of K noisy arithmetic progressions.

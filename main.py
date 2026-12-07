@@ -10,6 +10,7 @@ from agent.disentangler_v2 import disentangle_algorithm as agent_v2
 from agent.disentangler_v3 import disentangle_algorithm as agent_v3
 from agent.disentangler_v4 import disentangle_algorithm as agent_v4
 from hybrid.disentangler_kmeans import disentangle_algorithm as hybrid_kmeans
+from hybrid.disentangler_kmeans_v2 import disentangle_algorithm as hybrid_kmeans_v2
 
 ALGORITHMS = {
     "human_v1": human_v1,
@@ -18,6 +19,7 @@ ALGORITHMS = {
     "agent_v3": agent_v3,
     "agent_v4": agent_v4,
     "hybrid_kmeans": hybrid_kmeans,
+    "hybrid_kmeans_v2": hybrid_kmeans_v2,
 }
 
 MODES = {
