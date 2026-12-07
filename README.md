@@ -11,8 +11,8 @@ Split a sorted mix of noisy arithmetic progressions back into its series, withou
 | `human/disentangler_v2.py` | v2: difference voting + adaptive per-series tolerance |
 | `agent/` | baseline versions written by a neural network (LLM) |
 | `hybrid/disentangler_kmeans.py` | human_v2 + k-lines refinement (Hungarian matching to slots), written by an agent from the author's idea |
-| `hybrid/disentangler_kmeans_v2.py` | k-lines over rank positions: local search (move / swap) from smart-initialized restarts, K grown from 1 |
-| `k-means-visualization.ipynb` | step-by-step visualization of hybrid_kmeans_v2 (toy example and a harder one); exports slides and a movie to `hybrid/viz_kmeans_v2/` |
+| `hybrid/disentangler_klines.py` | k-lines over rank positions: local search (move / swap) from smart-initialized restarts, K grown from 1 |
+| `klines-visualization.ipynb` | step-by-step visualization of klines (toy example and a harder one); exports slides and a movie to `hybrid/viz_klines/` |
 | `main.py` | benchmark: success rate and timing, both modes |
 | `tests/` | pytest, without and with offset |
 
@@ -27,9 +27,9 @@ human_v2 is a generalization of human_v1. v1 checks `a[k] ≈ i * a[j]`, so it a
 3. A step is accepted by the longest chain `x -> x + d` (graph connected components); the series is removed and voting repeats, so K is found without being given.
 4. Refinement: each value joins the series with the nearest predicted neighbour `P_k ± d_k`; noise sigma is re-estimated from in-series gaps and the tolerance only shrinks; unassigned values are voted again and may form new series.
 
-## hybrid kmeans v2
+## klines
 
-hybrid_kmeans_v2 does not use human_v2. It is k-means where each cluster is a line instead of a point.
+klines does not use human_v2. It is k-means where each cluster is a line instead of a point.
 
 1. A series of length n is the line `x = B + i * A` over its rank positions `i = 0..n-1` (sorted values, no gaps). Its cost is the SSE of the least-squares fit; the cost of a split is the sum over series.
 2. For a fixed K, a split is improved by local search. First batch moves (best improvement): every value's best single move is scored against the current split and the `BATCH_M = 4` best are applied at once; if that does not lower the cost (moves interact through the ranks), the batch is halved, down to one move. Then single moves (one value to another series) and swaps (two values between series) while the cost falls. The best of `RESTARTS = 16` searches is kept.
@@ -73,11 +73,11 @@ Noise is uniform in [0, 1) per value (`python main.py`); `--noise 0` turns it of
 | agent_v3 | 64% | 54% | 68% | 64% | 2100–2250 |
 | agent_v4 | 82% | 78% | 94% | 94% | 4 |
 | hybrid_kmeans | **94%** | 78% | **100%** | **96%** | 10–11 |
-| hybrid_kmeans_v2 | **94%** | **88%** | 98% | **96%** | 165–210 |
+| klines | **94%** | **88%** | 98% | **96%** | 165–210 |
 
 Success = exact one-to-one label match. The generator gives all series in a sample the same length (4–20), but no algorithm uses that.
 agent_v3 takes about 2 s per sample, so the default 5 s budget stops it after a few seeds.
-hybrid_kmeans_v2 averages about 0.2 s but its worst samples take 1.2–2 s, so the default 5 s budget also cuts it short.
+klines averages about 0.2 s but its worst samples take 1.2–2 s, so the default 5 s budget also cuts it short.
 human_v2 failures without noise come mostly from near-integer step ratios (harmonics).
 
 ## Degradation with noise (`python main.py --noise a --budget 300`, 50 seeds)
@@ -92,9 +92,9 @@ Noise is uniform in [0, a) per value, its standard deviation is sigma = a / sqrt
 | agent_v3 | 68% / 64% | 64% / 58% | 64% / 54% | 58% / 56% | 22% / 24% |
 | agent_v4 | 94% / 94% | 92% / 82% | 82% / 78% | 56% / 50% | 10% / 10% |
 | hybrid_kmeans | **100%** / **96%** | **98%** / **92%** | **94%** / 78% | 80% / 54% | 60% / 46% |
-| hybrid_kmeans_v2 | 98% / **96%** | 96% / **92%** | **94%** / **88%** | **82%** / **78%** | **74%** / **66%** |
+| klines | 98% / **96%** | 96% / **92%** | **94%** / **88%** | **82%** / **78%** | **74%** / **66%** |
 
-hybrid_kmeans_v2 is best or tied with offset at every noise level and degrades slowest (74% / 66% at a = 4), but it is about 20× slower than hybrid_kmeans (0.17–0.76 s mean, up to 5 s per sample at a ≥ 2). Without noise and without offset it is 2 points below the best (98% vs 100%). Without offset, hybrid_kmeans is best or tied up to a = 1 and stays fast. agent_v2 collapses at a = 4 and slows to about 1.2 s per sample.
+klines is best or tied with offset at every noise level and degrades slowest (74% / 66% at a = 4), but it is about 20× slower than hybrid_kmeans (0.17–0.76 s mean, up to 5 s per sample at a ≥ 2). Without noise and without offset it is 2 points below the best (98% vs 100%). Without offset, hybrid_kmeans is best or tied up to a = 1 and stays fast. agent_v2 collapses at a = 4 and slows to about 1.2 s per sample.
 
 ## Equal vs different series lengths (noise a = 1, 50 seeds)
 
@@ -107,9 +107,9 @@ hybrid_kmeans_v2 is best or tied with offset at every noise level and degrades s
 | agent_v3 | 64% / 54% | 54% / 54% |
 | agent_v4 | 82% / 78% | 86% / 82% |
 | hybrid_kmeans | **94%** / 78% | 86% / 82% |
-| hybrid_kmeans_v2 | **94%** / **88%** | 90% / 86% |
+| klines | **94%** / **88%** | 90% / 86% |
 
-## Batch moves on longer sequences (hybrid_kmeans_v2, noise a = 1, offset)
+## Batch moves on longer sequences (klines, noise a = 1, offset)
 
 Batch size M of the best-improvement phase (before single moves and swaps); "none" = single moves and swaps only. Generator with longer series (`sequence_size_config`), 30 / 20 / 10 seeds. Cells: success, mean / max seconds per sample.
 
