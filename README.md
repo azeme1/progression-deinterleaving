@@ -12,7 +12,8 @@ Split a sorted mix of noisy arithmetic progressions back into its series, withou
 | `agent/` | baseline versions written by a neural network (LLM) |
 | `hybrid/disentangler_kmeans.py` | human_v2 + k-lines refinement (Hungarian matching to slots), written by an agent from the author's idea |
 | `hybrid/disentangler_klines.py` | k-lines over rank positions: local search (move / swap) from smart-initialized restarts, K grown from 1 |
-| `klines-visualization.ipynb` | step-by-step visualization of klines (toy example and a harder one); exports slides and a movie to `hybrid/viz_klines/` |
+| `_dev/klines-visualization.ipynb` | step-by-step visualization of klines (toy example and a harder one); exports slides and the movie human v1 → human v2 → klines to `hybrid/viz_klines/` |
+| `_dev/v1-visualization.ipynb`, `_dev/v2-visualization.ipynb` | step-by-step visualization of human v1 / v2; frames for the movie in `human/viz_v1/`, `human/viz_v2/` |
 | `main.py` | benchmark: success rate and timing, both modes |
 | `tests/` | pytest, without and with offset |
 
@@ -31,10 +32,10 @@ human_v2 is a generalization of human_v1. v1 checks `a[k] ≈ i * a[j]`, so it a
 
 klines does not use human_v2. It is k-means where each cluster is a line instead of a point.
 
-1. A series of length n is the line `x = B + i * A` over its rank positions `i = 0..n-1` (sorted values, no gaps). Its cost is the SSE of the least-squares fit; the cost of a split is the sum over series.
+1. A series of length n is the line `x = B + i * A` over its rank positions `i = 0..n-1` (sorted values, no gaps). Its cost has two parts: the **line** part, the SSE of the least-squares fit, and the **equidistance** part, `W_GAP = 1` times the SSE of its consecutive gaps around their mean gap (0 for an arithmetic progression). The cost of a split is the sum over series.
 2. For a fixed K, a split is improved by local search. First batch moves (best improvement): every value's best single move is scored against the current split and the `BATCH_M = 4` best are applied at once; if that does not lower the cost (moves interact through the ranks), the batch is halved, down to one move. Then single moves (one value to another series) and swaps (two values between series) while the cost falls. The best of `RESTARTS = 16` searches is kept.
 3. Smart initialization: `RESTARTS * INIT_SAMPLES` (16 × 16) random splits with any cluster sizes are sampled (positions follow as ranks) and scored by the cost; local search starts only from the `RESTARTS` cheapest. Same accuracy as plain random starts, about 25 % faster on average and with shorter worst cases.
-4. K starts at 1 and grows while K + 1 cuts the cost by at least half (`MIN_GAIN`). It stops early once the residual RMS is below `NOISE_RMS = 0.5`, which is set from the generator's noise level.
+4. K starts at 1 and grows while K + 1 cuts the cost by at least half (`MIN_GAIN`). It stops early once the residual RMS of the line part alone is below `NOISE_RMS = 0.5`, which is set from the generator's noise level (the equidistance part is not residual noise, so it is left out of that test).
 5. Every series needs at least 3 values (`MIN_LEN`), since a line through 2 points always fits exactly.
 
 ## Run
