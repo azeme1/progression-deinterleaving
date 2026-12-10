@@ -32,10 +32,10 @@ human_v2 is a generalization of human_v1. v1 checks `a[k] ≈ i * a[j]`, so it a
 
 klines does not use human_v2. It is k-means where each cluster is a line instead of a point.
 
-1. A series of length n is the line `x = B + i * A` over its rank positions `i = 0..n-1` (sorted values, no gaps). Its cost has two parts: the **line** part, the SSE of the least-squares fit, and the **equidistance** part, `W_GAP = 1` times the SSE of its consecutive gaps around their mean gap (0 for an arithmetic progression). The cost of a split is the sum over series.
+1. A series of length n is the line `x = B + i * A` over its rank positions `i = 0..n-1` (sorted values, no gaps). Its cost is the SSE of the least-squares fit; the cost of a split is the sum over series.
 2. For a fixed K, a split is improved by local search. First batch moves (best improvement): every value's best single move is scored against the current split and the `BATCH_M = 4` best are applied at once; if that does not lower the cost (moves interact through the ranks), the batch is halved, down to one move. Then single moves (one value to another series) and swaps (two values between series) while the cost falls. The best of `RESTARTS = 16` searches is kept.
 3. Smart initialization: `RESTARTS * INIT_SAMPLES` (16 × 16) random splits with any cluster sizes are sampled (positions follow as ranks) and scored by the cost; local search starts only from the `RESTARTS` cheapest. Same accuracy as plain random starts, about 25 % faster on average and with shorter worst cases.
-4. K starts at 1 and grows while K + 1 cuts the cost by at least half (`MIN_GAIN`). It stops early once the residual RMS of the line part alone is below `NOISE_RMS = 0.5`, which is set from the generator's noise level (the equidistance part is not residual noise, so it is left out of that test).
+4. K starts at 1 and grows while K + 1 cuts the cost by at least half (`MIN_GAIN`). It stops early once the residual RMS is below `NOISE_RMS = 0.5`, which is set from the generator's noise level.
 5. Every series needs at least 3 values (`MIN_LEN`), since a line through 2 points always fits exactly.
 
 ## Run

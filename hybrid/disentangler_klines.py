@@ -1,11 +1,8 @@
 """k-lines with rank positions and a growing cluster count K.
 
 Each series is a line x = B_k + n * A_k, where n = 0..len-1 is the rank of the
-value inside its series (no gaps). The cost of a series has two parts:
-  line   SSE of that line fit (values against their rank positions),
-  gaps   W_GAP * SSE of the consecutive gaps around their mean (equidistance:
-         0 for an arithmetic progression).
-The cost of a split is the sum over series.
+value inside its series (no gaps). The cost of a series is the SSE of that line
+fit; the cost of a split is the sum over series.
 
 For a fixed K, labels are improved by local search. First a best-improvement
 phase: every value's best single move is scored and the BATCH_M best are applied
@@ -15,8 +12,7 @@ Smart initialization: RESTARTS * INIT_SAMPLES random splits are sampled and
 scored by the cost; local search runs from the RESTARTS cheapest, best kept.
 
 K starts at 1 (one line for all values) and grows while the cost keeps falling
-by at least MIN_GAIN; it stops early when the line fit alone is already within
-the noise (the gap part is not residual noise, so it is left out of that test).
+by at least MIN_GAIN; it stops early when the fit is already within the noise.
 """
 
 import numpy as np
@@ -26,7 +22,6 @@ RESTARTS = 16
 INIT_SAMPLES = 16
 BATCH_M = 4      # moves applied at once in the best-improvement phase
 MIN_GAIN = 0.5   # K + 1 must cut the cost by at least this fraction
-W_GAP = 1.0      # weight of the equidistance (gap) part of the cost
 NOISE_RMS = 0.5  # per-value residual RMS that counts as "fits"; generator noise is U[0, 1), RMS ~0.29
 
 
@@ -34,8 +29,8 @@ def ranks(v):
     return np.argsort(np.argsort(v))
 
 
-def line_cost(v):
-    """Line part: SSE of the least-squares line through sorted(v) against 0..n-1."""
+def cluster_cost(v):
+    """SSE of the least-squares line through sorted(v) against 0..n-1."""
     n = len(v)
     if n < MIN_LEN:
         return np.inf
@@ -45,25 +40,8 @@ def line_cost(v):
     return float(v @ v - (p @ v) ** 2 / (p @ p))
 
 
-def gap_cost(v):
-    """Equidistance part: SSE of the consecutive gaps of sorted(v) around their mean."""
-    if len(v) < MIN_LEN:
-        return np.inf
-    g = np.diff(np.sort(v))
-    g = g - g.mean()
-    return float(g @ g)
-
-
-def cluster_cost(v):
-    """Cost of one series: line part + W_GAP * equidistance part."""
-    if len(v) < MIN_LEN:
-        return np.inf
-    return line_cost(v) + W_GAP * gap_cost(v)
-
-
-def fits(x, labels, K):
-    """The line fit alone is within the noise."""
-    return sum(line_cost(x[labels == k]) for k in range(K)) <= NOISE_RMS ** 2 * len(x)
+def fits(cost, n):
+    return cost <= NOISE_RMS ** 2 * n
 
 
 def batch_moves(x, labels, K, costs, m=BATCH_M):
@@ -154,7 +132,7 @@ def fit_k(x, K, rng, restarts=RESTARTS):
         labels, cost = local_search(x, start, K, rng)
         if cost < best_cost:
             best_labels, best_cost = labels, cost
-            if fits(x, labels, K):
+            if fits(cost, len(x)):
                 break
     return best_labels, best_cost
 
@@ -167,7 +145,7 @@ def disentangle(x, seed=0):
     labels, cost, K = np.zeros(len(x), int), cluster_cost(x), 1
 
     # 2) grow K until the cost stops improving
-    while not fits(x, labels, K) and (K + 1) * MIN_LEN <= len(x):
+    while not fits(cost, len(x)) and (K + 1) * MIN_LEN <= len(x):
         new_labels, new_cost = fit_k(x, K + 1, rng)
         if new_cost > cost * (1 - MIN_GAIN):
             break
