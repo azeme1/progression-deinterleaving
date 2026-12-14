@@ -2,7 +2,9 @@
 
 1. Pairwise differences cancel the series offset.
 2. Each difference D votes D / m, m = 1..M; peaks give the steps.
-3. Series are peeled as chains x -> x + d (graph connected components).
+3. Series are peeled as chains x -> x + d (graph connected components),
+   with one value per lattice slot (harmonics: a value of another series
+   next to one of the chain's own stays free).
 4. Refinement: each value joins the series with the nearest predicted
    neighbour (P_k +/- d_k) within that series' tolerance; per-series sigma is
    re-estimated from its own gaps and the tolerance only shrinks.
@@ -54,7 +56,35 @@ def _chain(a, d, tol):
     fwd, bwd = np.zeros(n, bool), np.zeros(n, bool)
     fwd[i], bwd[j] = True, True
     inner = (a > a[comp].min() + tol) & (a < a[comp].max() - tol)
-    return comp & (~inner | (fwd & bwd))
+    return _one_per_slot(a, comp & (~inner | (fwd & bwd)), d)
+
+
+def _one_per_slot(a, mask, d):
+    """A series has one value per lattice point B + n * d. Where a chain holds two values in one
+    slot (a value of another series close to one of its own, e.g. 42.72 = 4 * 10.68 next to 42.80),
+    keep the one nearer the chain's line; the other stays free for its own series."""
+    idx = np.flatnonzero(mask)
+    if len(idx) < 3:
+        return mask
+    v = a[idx]
+    if np.diff(v).min() >= 0.5 * d:                 # no two values close enough to share a slot
+        return mask
+    B = v.min()
+    n = np.round((v - B) / d)
+    for _ in range(2):                              # robust line: slope by least squares, start by median
+        if np.ptp(n) == 0:
+            break
+        nc = n - n.mean()
+        d = (nc @ v) / (nc @ nc)                    # least-squares slope (np.polyfit is slow here)
+        B = np.median(v - n * d)
+        n = np.round((v - B) / d)
+    order = np.lexsort((np.abs(v - B - n * d), n))  # by slot, nearest to the line first
+    first = np.r_[True, np.diff(n[order]) != 0]
+    if first.all():                                 # no slot holds two values
+        return mask
+    out = np.zeros_like(mask)
+    out[idx[order[first]]] = True
+    return out
 
 
 def _fit_chain(a, d, min_len):

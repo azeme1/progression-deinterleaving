@@ -4,15 +4,32 @@ Each series is a line x = B_k + n * A_k, where n = 0..len-1 is the rank of the
 value inside its series (no gaps). The cost of a series is the SSE of that line
 fit; the cost of a split is the sum over series.
 
-For a fixed K, labels are improved by local search. First a best-improvement
-phase: every value's best single move is scored and the BATCH_M best are applied
-at once (halved if they interact badly). Then single moves (one value to another
-series) and swaps (two values between series) until no change lowers the cost.
-Smart initialization: RESTARTS * INIT_SAMPLES random splits are sampled and
-scored by the cost; local search runs from the RESTARTS cheapest, best kept.
+For a fixed K, the cost is minimized by coordinate descent over the labels: the
+label of each value is one coordinate, and the line parameters A_k, B_k are not
+searched but solved in closed form inside every cost evaluation. A change is kept
+only if the total cost falls. Since the lines are refit after every single label
+change, this is Hartigan-style k-means; Lloyd-style updates (all labels at once,
+then refit) collapse on lines (_dev/disentangler_klines_kmeans.py). Three rules:
+  1. batch_moves: greedy (Gauss-Southwell) block step: every value's best single
+     move is scored and the BATCH_M best are applied at once (halved if they
+     interact badly through the ranks);
+  2. single moves: cyclic descent in random order, one coordinate at a time;
+  3. swaps: two-coordinate steps (exchange the labels of two values); they escape
+     points where no single move helps, e.g. when it would leave a series shorter
+     than MIN_LEN or shift the ranks of a whole series.
+The cost strictly falls and there are finitely many splits, so the search stops,
+at a local minimum with respect to moves and swaps, not necessarily the global
+one. Hence restarts and smart initialization: RESTARTS * INIT_SAMPLES random
+splits are sampled and scored by the cost; local search runs from the RESTARTS
+cheapest, best kept. Each step recomputes the SSE of the two series it touches
+from scratch (O(n log n)); an incremental update would make it O(1).
 
-K starts at 1 (one line for all values) and grows while the cost keeps falling
-by at least MIN_GAIN; it stops early when the fit is already within the noise.
+K starts at 1 (one line for all values) and grows while a larger K pays for
+itself: K -> K' is accepted if the cost falls below (K / K')^2 of the current
+cost (description length: N log(K'/K) for the labels against (N/2) log of the
+cost ratio, i.e. a cut of 75 % for 1 -> 2, 56 % for 2 -> 3). K + 1 and K + 2 are
+tried (LOOKAHEAD), so a K + 1 that only fits part of the data does not stop the
+growth. It stops early when the fit is already within the noise.
 """
 
 import numpy as np
@@ -21,7 +38,7 @@ MIN_LEN = 3      # a line through 2 points is always exact, so require 3
 RESTARTS = 16
 INIT_SAMPLES = 16
 BATCH_M = 4      # moves applied at once in the best-improvement phase
-MIN_GAIN = 0.5   # K + 1 must cut the cost by at least this fraction
+LOOKAHEAD = 2    # K + 1 .. K + LOOKAHEAD are tried before the growth stops
 NOISE_RMS = 0.5  # per-value residual RMS that counts as "fits"; generator noise is U[0, 1), RMS ~0.29
 
 
@@ -36,7 +53,7 @@ def cluster_cost(v):
         return np.inf
     v = np.sort(v)
     p = np.arange(n) - (n - 1) / 2
-    v = v - v.mean()
+    v = v - v.sum() / n                                   # faster than v.mean() for short arrays
     return float(v @ v - (p @ v) ** 2 / (p @ p))
 
 
@@ -80,14 +97,15 @@ def batch_moves(x, labels, K, costs, m=BATCH_M):
 
 
 def local_search(x, labels, K, rng):
-    """Batch moves first, then single moves / swaps until the cost stops falling. Returns (labels, cost)."""
+    """Coordinate descent over the labels (one coordinate = the label of one value): batch moves
+    first, then single moves / swaps until the cost stops falling. Returns (labels, cost)."""
     labels = labels.copy()
     costs = np.array([cluster_cost(x[labels == k]) for k in range(K)])
     labels, costs = batch_moves(x, labels, K, costs)
     improved = True
     while improved:
         improved = False
-        for i in rng.permutation(len(x)):                 # move one value
+        for i in rng.permutation(len(x)):                 # move one value: one coordinate, random cyclic order
             a = labels[i]
             for b in range(K):
                 if b == a:
@@ -99,7 +117,7 @@ def local_search(x, labels, K, rng):
                     a = b
                 else:
                     labels[i] = a
-        for i in range(len(x)):                           # swap two values
+        for i in range(len(x)):                           # swap two values: a two-coordinate step
             for j in range(i + 1, len(x)):
                 a, b = labels[i], labels[j]
                 if a == b:
@@ -144,12 +162,17 @@ def disentangle(x, seed=0):
     # 1) one series: if one line already fits, stop here
     labels, cost, K = np.zeros(len(x), int), cluster_cost(x), 1
 
-    # 2) grow K until the cost stops improving
-    while not fits(cost, len(x)) and (K + 1) * MIN_LEN <= len(x):
-        new_labels, new_cost = fit_k(x, K + 1, rng)
-        if new_cost > cost * (1 - MIN_GAIN):
-            break
-        labels, cost, K = new_labels, new_cost, K + 1
+    # 2) grow K while a larger K cuts the cost enough: cost' <= (K / K')^2 * cost
+    while not fits(cost, len(x)):
+        for K2 in range(K + 1, K + 1 + LOOKAHEAD):
+            if K2 * MIN_LEN > len(x):
+                return labels
+            new_labels, new_cost = fit_k(x, K2, rng)
+            if new_cost <= cost * (K / K2) ** 2:
+                labels, cost, K = new_labels, new_cost, K2
+                break
+        else:
+            return labels
     return labels
 
 
